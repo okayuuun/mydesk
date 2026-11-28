@@ -7,7 +7,7 @@ const defaultChecks=[['制作','今週の制作目標を確認'],['制作','ゲ�
 function fresh(){return {taskGroups:[],taskEvents:[],tasks:[{id:uid(),title:'エフェクト・UIの調整',category:'ゲーム制作',priority:'中',status:'完了',due:'',finished:'2026-11-08',created:'2026-11-02'},{id:uid(),title:'3Dモデルの用意',category:'ゲーム制作',priority:'高',status:'未着手',due:'',finished:'',created:'2026-11-02'},{id:uid(),title:'シーン管理',category:'ゲーム制作',priority:'中',status:'未着手',due:'',finished:'',created:'2026-11-02'},{id:uid(),title:'音実装',category:'ゲーム制作',priority:'中',status:'未着手',due:'',finished:'',created:'2026-11-02'}],checks:defaultChecks.map(([cat,title])=>({id:uid(),cat,title})),weekDone:{},favorites:[{id:uid(),name:'Microsoft Teams',url:'https://teams.microsoft.com/',category:'学校・連絡',pin:true},{id:uid(),name:'GitHub',url:'https://github.com/',category:'制作・開発',pin:true},{id:uid(),name:'OneDrive',url:'https://onedrive.live.com/',category:'学校・連絡',pin:true},{id:uid(),name:'Canva',url:'https://www.canva.com/',category:'デザイン',pin:true},{id:uid(),name:'Microsoft To Do',url:'https://to-do.office.com/tasks/',category:'学校・連絡',pin:false}],logs:[{id:uid(),date:'2026-11-08',type:'対応',title:'エフェクト・UIの調整',detail:'画面演出とUIを調整した'},{id:uid(),date:'2026-11-08',type:'できなかった',title:'3Dモデルの用意',detail:''},{id:uid(),date:'2026-11-08',type:'できなかった',title:'シーン管理',detail:''},{id:uid(),date:'2026-11-08',type:'できなかった',title:'音実装',detail:''},{id:uid(),date:'2026-11-08',type:'その他',title:'ゲームフリークのCGの話が面白かった',detail:''}],ideas:[]};}
 function uid(){return 'id'+Date.now().toString(36)+Math.random().toString(36).slice(2,8)}
 function load(){try{const v=JSON.parse(localStorage.getItem(STORE));return v&&Array.isArray(v.tasks)&&Array.isArray(v.favorites)?v:fresh()}catch{return fresh()}}
-let state=load(),page='home',filter='',weeklyShift=0,reportShift=0,taskGroupFilter='all';
+let state=load(),page='home',filter='',weeklyShift=0,reportShift=0,taskGroupFilter='all',taskWeekShift=0,taskViewAll=false,taskSelectMode=false,selectedTaskIds=new Set();
 function save(){try{localStorage.setItem(STORE,JSON.stringify(state));markSyncDirty()}catch{toast('保存できませんでした。ブラウザの空き容量をご確認ください。')}}
 if(!localStorage.getItem(STORE))save();
 function esc(t){return String(t??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
@@ -55,7 +55,7 @@ function taskActivityForWeek(start,end){
 }
 const doneCount=()=>state.tasks.filter(t=>t.status==='完了').length;
 const rate=()=>state.tasks.length?Math.round(doneCount()/state.tasks.length*100):0;
-function setPage(p){page=p;filter='';render();window.scrollTo(0,0);if(p==='gallery')galleryLoad()}
+function setPage(p){page=p;filter='';taskSelectMode=false;selectedTaskIds.clear();render();window.scrollTo(0,0);if(p==='gallery')galleryLoad()}
 function toast(text){let t=document.getElementById('toast');t.textContent=text;t.classList.add('show');clearTimeout(toast.timer);toast.timer=setTimeout(()=>t.classList.remove('show'),2600)}
 function button(text,fn,cls='btn primary'){return `<button class="${cls}" data-act="${fn}">${text}</button>`}
 function titlebar(text,act,actLabel){return `<div class="panelhead"><h2>${text}</h2>${act?`<button class="linkbtn" data-act="${act}">${actLabel||'すべて見る'} →</button>`:''}</div>`}
@@ -74,14 +74,14 @@ function taskGroupCard(group,items){
   const ungrouped=!group,groupId=ungrouped?'ungrouped':group.id;
   const done=items.filter(t=>t.status==='完了').length;
   const name=ungrouped?'未分類':group.name;
-  const editBtns=ungrouped?'':`<button class="tiny" data-act="editTaskGroup" data-id="${esc(group.id)}">名前変更</button><button class="tiny danger" data-act="deleteTaskGroup" data-id="${esc(group.id)}">削除</button>`;
+  const editBtns=ungrouped||taskSelectMode?'':`<button class="tiny" data-act="editTaskGroup" data-id="${esc(group.id)}">名前変更</button><button class="tiny danger" data-act="deleteTaskGroup" data-id="${esc(group.id)}">削除</button>`;
   return `<section class="panel task-group-panel">
     <div class="task-group-heading">
       <div class="task-group-label"><span class="task-group-symbol">${ungrouped?'▤':'▣'}</span><div>
         <h2>${esc(name)}</h2><small>${done} / ${items.length} 件完了 · 進捗 ${groupProgress(items)}%${ungrouped?' · どのまとまりにも所属していないタスク':''}</small>
         ${!ungrouped&&group.description?`<p class="muted task-group-description">${esc(group.description)}</p>`:''}
       </div></div>
-      <div class="task-group-actions"><button class="tiny group-add" data-act="newTaskForGroup" data-id="${esc(groupId)}">＋ タスク追加</button>${editBtns}</div>
+      <div class="task-group-actions">${taskSelectMode?`<button class="tiny group-add" data-act="selectTaskGroup" data-id="${esc(groupId)}">このまとまりを選択／解除</button>`:taskViewAll||taskWeekShift===0?`<button class="tiny group-add" data-act="newTaskForGroup" data-id="${esc(groupId)}">＋ タスク追加</button>${editBtns}`:""}</div>
     </div>
     <div class="progress task-group-progress"><div style="width:${groupProgress(items)}%"></div></div>
     <div>${items.map(taskRow).join('')||'<p class="empty">タスクはまだありません。</p>'}</div>
@@ -116,28 +116,124 @@ function deleteTaskGroup(id){
   taskGroupFilter='all';save();render();
   toast('まとまりを削除しました（タスクは残っています）');
 }
-function taskRow(t){return `<div class="taskrow"><input type="checkbox" class="tick" data-checktask="${t.id}" ${t.status==='完了'?'checked':''} aria-label="${esc(t.title)}を完了にする"><div><strong class="${t.status==='完了'?'done':''}">${esc(t.title)}</strong><small>${esc(t.category||'その他')} · ${esc(t.status)} · ${t.due?'期限 '+dateLabel(t.due):'期限なし'}${knownTaskGroupId(t)?' · '+esc(taskGroupName(t)):''}${t.notes?' · 詳細は「編集」から確認':''}</small></div><span class="chip ${t.priority==='高'?'high':t.priority==='中'?'medium':'low'}">${esc(t.priority)}</span><div class="actions"><button class="tiny" data-act="editTask" data-id="${t.id}">編集</button><button class="tiny danger" data-act="deleteTask" data-id="${t.id}">削除</button></div></div>`}
+// Weekly task snapshots: finished tasks appear in their completion week, not in subsequent weeks.
+// Past weeks show reconstructed status from saved taskEvents without mutating the live task.
+function taskStatusAsOf(task,end){
+  const relevant=(Array.isArray(state.taskEvents)?state.taskEvents:[])
+    .filter(e=>e.taskId===task.id&&typeof e.date==='string'&&e.date<=end)
+    .sort((a,b)=>a.date.localeCompare(b.date)||(a.stamp||'').localeCompare(b.stamp||''));
+  let status='未着手',finished='';
+  for(const e of relevant){
+    if(e.type==='completed'){status='完了';finished=e.date;}
+    else if(e.type==='reopened'){status='未着手';finished='';}
+    else if(e.type==='status'&&e.status){status=e.status;if(status!=='完了')finished='';}
+  }
+  // Legacy tasks may have finished dates without any events.
+  if(!relevant.some(e=>e.type==='completed'||e.type==='reopened'||e.type==='status')){
+    if(task.finished&&task.finished<=end){status='完了';finished=task.finished;}
+    else if(!task.created&&!task.finished){status=task.status||'未着手';}
+  }
+  return {...task,status,finished};
+}
+function tasksForWeek(start){
+  const end=offsetDay(start,6);
+  const current=start===weekId();
+  return state.tasks.filter(t=>!t.created||t.created<=end)
+    .map(t=>current?{...t}:taskStatusAsOf(t,end))
+    .filter(t=>!(t.status==='完了'&&t.finished&&t.finished<start));
+}
+function visibleTaskIds(){
+  return [...document.querySelectorAll('[data-selecttask]')].map(el=>el.dataset.selecttask);
+}
+function toggleTaskSelection(){
+  if(!taskViewAll&&taskWeekShift!==0)return;
+  taskSelectMode=!taskSelectMode;selectedTaskIds.clear();render();
+}
+function toggleSelectedTask(id,checked){
+  if(checked)selectedTaskIds.add(id);else selectedTaskIds.delete(id);
+  render();
+}
+function selectVisibleTasks(){
+  for(const id of visibleTaskIds())selectedTaskIds.add(id);
+  render();
+}
+function clearSelectedTasks(){selectedTaskIds.clear();render();}
+function selectTaskGroup(id){
+  if(!taskSelectMode)return;
+  const ids=visibleTaskIds();
+  const related=state.tasks.filter(t=>ids.includes(t.id)&&(id==='ungrouped'?!knownTaskGroupId(t):knownTaskGroupId(t)===id)).map(t=>t.id);
+  if(related.every(i=>selectedTaskIds.has(i)))related.forEach(i=>selectedTaskIds.delete(i));
+  else related.forEach(i=>selectedTaskIds.add(i));
+  render();
+}
+function deleteSelectedTasks(){
+  const ids=[...selectedTaskIds].filter(id=>state.tasks.some(t=>t.id===id));
+  if(!ids.length)return toast('削除するタスクを選択してください');
+  const label=ids.length<=5?'\n'+state.tasks.filter(t=>ids.includes(t.id)).map(t=>'・'+t.title).join('\n'):'';
+  if(!confirm(ids.length+'件のタスクを完全に削除しますか？'+label+'\nこの操作は元に戻せません。必要なら先にバックアップしてください。'))return;
+  const chosen=new Set(ids);
+  state.tasks=state.tasks.filter(t=>!chosen.has(t.id));
+  // Deleting a task also deletes its stored task events; unrelated work logs stay untouched.
+  if(Array.isArray(state.taskEvents))state.taskEvents=state.taskEvents.filter(e=>!chosen.has(e.taskId));
+  selectedTaskIds.clear();taskSelectMode=false;save();render();toast(ids.length+'件のタスクを削除しました');
+}
+function taskWeekNav(){
+  return `<section class="panel task-week-nav">
+    <div class="weeknav"><button data-act="prevTaskWeek" type="button">← 前週</button><strong>${weekLabel(weekId(taskWeekShift))}</strong><button data-act="nextTaskWeek" type="button">次週 →</button><button data-act="currentTaskWeek" type="button">今週</button></div>
+    <div class="task-week-controls"><span class="muted">${taskViewAll?'全件管理：完了履歴も含むすべてのタスク':taskWeekShift===0?'今週のタスク（完了は翌週の一覧から外れます）':'選択した週の履歴・予定（閲覧のみ）'}</span>
+    <button class="btn ghost" data-act="toggleTaskAll" type="button">${taskViewAll?'週ごとの表示へ戻る':'全件表示・完了履歴'}</button></div>
+  </section>`;
+}
+function batchSelectToolbar(){
+  const editing=taskViewAll||taskWeekShift===0;
+  if(!editing)return '';
+  if(!taskSelectMode)return '<div class="task-select-toolbar"><button class="btn ghost" data-act="toggleTaskSelect">☐ 複数選択・一括削除</button><small>削除するタスクをチェックしてからまとめて削除できます</small></div>';
+  return `<div class="task-select-toolbar active"><strong>${selectedTaskIds.size}件選択中</strong>
+  <button class="btn ghost" data-act="selectVisibleTasks">表示中をすべて選択</button>
+  <button class="btn ghost" data-act="clearSelectedTasks">選択解除</button>
+  <button class="btn task-bulk-delete" data-act="deleteSelectedTasks" ${selectedTaskIds.size?'':'disabled'}>選択した${selectedTaskIds.size}件を削除</button>
+  <button class="btn light" data-act="toggleTaskSelect">キャンセル</button></div>`;
+}
+function taskRow(t){
+  const readonly=page==='tasks'&&!taskViewAll&&taskWeekShift!==0;
+  const selectable=page==='tasks'&&taskSelectMode;
+  const selected=selectedTaskIds.has(t.id);
+  const leading=selectable?`<label class="task-select-option"><input type="checkbox" data-selecttask="${esc(t.id)}" ${selected?'checked':''} aria-label="${esc(t.title)}を削除対象として選択"><span>選択</span></label>`
+    :`<input type="checkbox" class="tick" data-checktask="${esc(t.id)}" ${t.status==='完了'?'checked':''} ${readonly?'disabled':''} aria-label="${esc(t.title)}を完了にする">`;
+  return `<div class="taskrow ${selectable?'task-row-selectable':''} ${selected?'task-row-selected':''}">
+    ${leading}<div><strong class="${t.status==='完了'?'done':''}">${esc(t.title)}</strong>
+    <small>${esc(t.category||'その他')} · ${esc(t.status)} · ${t.due?'期限 '+dateLabel(t.due):'期限なし'}${knownTaskGroupId(t)?' · '+esc(taskGroupName(t)):''}${t.notes?' · 詳細は「編集」から確認':''}</small>
+    </div><span class="chip ${t.priority==='高'?'high':t.priority==='中'?'medium':'low'}">${esc(t.priority)}</span>
+    ${readonly||selectable?'':`<div class="actions"><button class="tiny" data-act="editTask" data-id="${esc(t.id)}">編集</button><button class="tiny danger" data-act="deleteTask" data-id="${esc(t.id)}">削除</button></div>`}
+  </div>`;
+}
 function favLink(f){return `<a class="favtile" target="_blank" rel="noopener noreferrer" href="${esc(f.url)}"><span class="favicon">${esc(f.name.slice(0,1))}</span><span>${esc(f.name)}<small>${esc(f.category)}</small></span></a>`}
 function home(){let open=state.tasks.filter(t=>t.status!=='完了');const wk=weekId(),n=state.checks.filter(c=>state.weekDone[wk]?.[c.id]).length,pinned=state.favorites.filter(f=>f.pin);return `<section class="welcome"><div><span class="welcome-day">YOUR DAILY WORKSPACE</span><h2>今日も、少しずつ進めよう。 ✳</h2><p>制作も、学校も、やることをひとつに。</p></div><button class="btn primary" data-act="newTask">＋ タスク追加</button></section><div class="stats"><div class="stat"><span class="label">タスク進捗</span><strong>${rate()}%</strong><small>${doneCount()} / ${state.tasks.length} 件完了</small></div><div class="stat"><span class="label">未完了</span><strong>${open.length}<small> 件</small></strong><small>あと少しずつ</small></div><div class="stat"><span class="label">今週のチェック</span><strong>${n}<small> / ${state.checks.length}</small></strong><small>${state.checks.length?Math.round(n/state.checks.length*100):0}% 達成</small></div></div>${newsHomeCard()}${writerQuickCard()}<div class="quick-feature-row"><button class="btn ghost" data-act="gotoGallery">▧ 画像を共有</button><button class="btn ghost" data-act="gotoPokemon">◉ ポケモン検索</button><button class="btn ghost" data-act="gotoDamage">⌗ ダメージ計算</button></div><div class="layout2"><div><section class="panel">${titlebar('今やること','gotoTasks')}<div class="progress"><div style="width:${rate()}%"></div></div>${open.slice(0,5).map(taskRow).join('')||'<div class="empty">すべて完了！ 新しいタスクを追加できます。</div>'}</section><section class="panel">${titlebar('クイックアクセス','gotoFav','リンクを管理')}<div class="mini-grid">${pinned.slice(0,6).map(favLink).join('')||'<p class="muted">お気に入りを固定するとここに表示されます。</p>'}</div></section></div><div><section class="panel">${titlebar('今週のチェック','gotoWeekly')}<p class="muted">${weekLabel(wk)} · ${n}/${state.checks.length} 完了</p><div class="progress"><div style="width:${state.checks.length?n/state.checks.length*100:0}%"></div></div>${state.checks.slice(0,6).map(c=>checkRow(c,wk)).join('')}</section><section class="panel">${titlebar('今日のひらめき','gotoIdeas','アイデアBOXへ')}<p class="muted">制作中のアイデアや、気になったことをメモ。</p>${button('＋ アイデアをメモ','newIdea','btn ghost')}</section></div></div>`}
 function tasks(){
   const groups=taskGroups();
   if(taskGroupFilter!=='all'&&taskGroupFilter!=='ungrouped'&&!groups.some(g=>g.id===taskGroupFilter))taskGroupFilter='all';
-  const matching=state.tasks.filter(t=>!filter||t.title.toLowerCase().includes(filter)||String(t.category||'').toLowerCase().includes(filter)||taskGroupName(t).toLowerCase().includes(filter));
+  const week=weekId(taskWeekShift);
+  const available=taskViewAll?state.tasks:tasksForWeek(week);
+  const matching=available.filter(t=>!filter||t.title.toLowerCase().includes(filter)||String(t.category||'').toLowerCase().includes(filter)||taskGroupName(t).toLowerCase().includes(filter));
   const ungrouped=matching.filter(t=>!knownTaskGroupId(t));
   const selected=groups.map(g=>({group:g,items:matching.filter(t=>knownTaskGroupId(t)===g.id)}));
   const cards=selected.filter(g=>taskGroupFilter==='all'||taskGroupFilter===g.group.id)
     .concat(taskGroupFilter==='all'||taskGroupFilter==='ungrouped'?[{group:null,items:ungrouped}]:[]);
   const groupChips=[
-    ['all','すべて',state.tasks.length],
-    ...groups.map(g=>[g.id,g.name,state.tasks.filter(t=>knownTaskGroupId(t)===g.id).length]),
-    ['ungrouped','未分類',state.tasks.filter(t=>!knownTaskGroupId(t)).length]
+    ['all','すべて',available.length],
+    ...groups.map(g=>[g.id,g.name,available.filter(t=>knownTaskGroupId(t)===g.id).length]),
+    ['ungrouped','未分類',available.filter(t=>!knownTaskGroupId(t)).length]
   ].map(([id,label,count])=>`<button class="task-group-chip ${taskGroupFilter===id?'selected':''}" data-act="filterTaskGroup" data-id="${esc(id)}" title="${esc(label)}">${esc(label)} <span>${count}</span></button>`).join('');
-  const header=`<div class="section-tools"><input id="searchTasks" class="input search grow" placeholder="タスク・作品名で検索…" value="${esc(filter)}">${button('＋ 新しいタスク','newTask')}${button('タスクを一括追加','importTaskBatch','btn ghost')}<input id="taskBatchFile" type="file" accept=".json,application/json" hidden>${button('＋ まとまりを作成','newTaskGroup','btn ghost')}${button('Teams週報を確認','gotoLogs','btn ghost')}</div>
-    <div class="stats"><div class="stat"><span class="label">全タスク</span><strong>${state.tasks.length}</strong></div><div class="stat"><span class="label">完了</span><strong>${doneCount()}</strong></div><div class="stat"><span class="label">進捗率</span><strong>${rate()}%</strong></div></div>`;
-  const guide=`<section class="task-group-toolbar"><p>ゲーム・作品ごとにタスクを整理できます。所属しないタスクは「未分類」のまま管理できます。</p><div class="task-group-filters">${groupChips}</div></section>`;
+  const complete=available.filter(t=>t.status==='完了').length;
+  const progress=available.length?Math.round(complete/available.length*100):0;
+  const readonly=!taskViewAll&&taskWeekShift!==0;
+  const header=`<div class="section-tools"><input id="searchTasks" class="input search grow" placeholder="タスク・作品名で検索…" value="${esc(filter)}">${readonly?'':button('＋ 新しいタスク','newTask')}${button('タスクを一括追加','importTaskBatch','btn ghost')}<input id="taskBatchFile" type="file" accept=".json,application/json" hidden>${button('＋ まとまりを作成','newTaskGroup','btn ghost')}${button('Teams週報を確認','gotoLogs','btn ghost')}</div>
+    ${taskWeekNav()}
+    <div class="stats"><div class="stat"><span class="label">${taskViewAll?'全タスク':'対象週のタスク'}</span><strong>${available.length}</strong></div><div class="stat"><span class="label">完了</span><strong>${complete}</strong></div><div class="stat"><span class="label">進捗率</span><strong>${progress}%</strong></div></div>
+    ${batchSelectToolbar()}`;
+  const guide=`<section class="task-group-toolbar"><p>まとまりごとにタスクを管理。完了したタスクは翌週に表示されず、未完了は持ち越されます。</p><div class="task-group-filters">${groupChips}</div></section>`;
   if(!groups.length){
-    // Preserve the familiar flat list when the user has never created a group.
-    return header+`<section class="panel">${titlebar('タスク一覧')}<div class="progress"><div style="width:${rate()}%"></div></div><p class="muted">必要になったら「＋ まとまりを作成」からゲーム別に整理できます。</p><div id="taskList">${matching.map(taskRow).join('')||'<p class="empty">タスクがありません。</p>'}</div></section>`;
+    return header+`<section class="panel">${titlebar('タスク一覧')}<div class="progress"><div style="width:${progress}%"></div></div><div id="taskList">${matching.map(taskRow).join('')||'<p class="empty">この週に表示するタスクはありません。</p>'}</div></section>`;
   }
   const visible=cards.filter(c=>!filter||c.items.length||taskGroupFilter!=='all');
   return header+guide+`<div id="taskList">${visible.map(c=>taskGroupCard(c.group,c.items)).join('')||'<section class="panel"><p class="empty">条件に合うタスクがありません。</p></section>'}</div>`;
@@ -148,43 +244,14 @@ function favorites(){const fs=state.favorites.filter(f=>!filter||f.name.toLowerC
 // Completed checkboxes take priority over dated work logs for the current week.
 // Older weeks are reconstructed from saved events where possible.
 function reportTaskGroups(w){
-  if(w===weekId()){
-    return {
-      complete:state.tasks.filter(t=>t.status==='完了'),
-      incomplete:state.tasks.filter(t=>t.status!=='完了')
-    };
-  }
-  const end=offsetDay(w,6);
-  const known=new Map();
-  for(const t of state.tasks){
-    if(t.created&&t.created>end)continue;
-    known.set(t.id,{...t,status:'未着手'});
-    if(!t.created&&!t.finished&&t.status==='完了')known.get(t.id).status='完了';
-  }
-  const events=Array.isArray(state.taskEvents)?state.taskEvents.slice():[];
-  for(const t of state.tasks){
-    if(t.finished&&!events.some(e=>e.taskId===t.id&&e.type==='completed')){
-      events.push({taskId:t.id,type:'completed',date:t.finished,title:t.title,category:t.category,stamp:t.finished+'T00:00:00'});
-    }
-  }
-  events.filter(e=>typeof e.date==='string'&&e.date<=end)
-    .sort((a,b)=>a.date.localeCompare(b.date)||(a.stamp||'').localeCompare(b.stamp||''))
-    .forEach(e=>{
-      if(!e.taskId)return;
-      if(!known.has(e.taskId))known.set(e.taskId,{id:e.taskId,title:e.title||'タスク',category:e.category||'その他',status:'未着手'});
-      const t=known.get(e.taskId);
-      if(e.type==='completed')t.status='完了';
-      else if(e.type==='reopened')t.status='未着手';
-      else if(e.type==='status'&&e.status)t.status=e.status;
-    });
-  const tasks=[...known.values()];
-  return {complete:tasks.filter(t=>t.status==='完了'),incomplete:tasks.filter(t=>t.status!=='完了')};
+  const visible=tasksForWeek(w);
+  return {complete:visible.filter(t=>t.status==='完了'),incomplete:visible.filter(t=>t.status!=='完了')};
 }
 function reportText(w){
   const end=offsetDay(w,6),logs=state.logs.filter(l=>l.date>=w&&l.date<=end);
-  const done=state.tasks.filter(t=>t.status==='完了').length;
-  const all=state.tasks.length;
   const {complete,incomplete}=reportTaskGroups(w);
+  const done=complete.length;
+  const all=complete.length+incomplete.length;
   // A task's checkbox overrides conflicting old manual log categories.
   const allTaskTitles=new Set([...complete,...incomplete].map(t=>t.title.trim()));
   const line=t=>'・'+t.title;
@@ -202,7 +269,7 @@ function reportText(w){
   return [
     '進捗報告（'+w.replaceAll('-','/')+'〜'+end.replaceAll('-','/')+'）',
     '',
-    '■現在の全体進捗',
+    '■対象週の進捗',
     '・完了タスク：'+done+' / '+all,
     '・進捗率：'+(all?Math.round(done/all*100):0)+'%',
     '',
@@ -297,10 +364,20 @@ function checkModal(){openModal('毎週のチェック項目を追加',formField
 function logModal(){openModal('作業ログを追加',formField('日付','date','date',todayISO())+formField('週報の分類','type','select','対応','対応|できなかった|その他')+formField('内容・タスク名','title','text','','required maxlength="160"')+formField('補足','detail','textarea',''),v=>{if(!v.title.trim()||!v.date)return toast('日付と内容を入力してください');state.logs.push({...v,id:uid()});return true})}
 function ideaModal(){openModal('アイデアをメモ',formField('タイトル','title','text','','required maxlength="160"')+formField('分類','category','select','ゲーム企画','ゲーム企画|改善案|バグ|デザイン|学習|その他')+formField('メモ','detail','textarea',''),v=>{if(!v.title.trim())return toast('タイトルを入力してください');state.ideas.push({...v,date:todayISO(),id:uid()});return true})}
 function removeFrom(arr,id){let i=arr.findIndex(x=>x.id===id);if(i>=0)arr.splice(i,1)}
-const actions={importTaskBatch:()=>document.getElementById('taskBatchFile')?.click(),newTask:()=>taskModal(null,taskGroupFilter!=='all'&&taskGroupFilter!=='ungrouped'?taskGroupFilter:''),newTaskForGroup:id=>taskModal(null,id==='ungrouped'?'':id),newTaskGroup:()=>taskGroupModal(),editTaskGroup:id=>taskGroupModal(id),deleteTaskGroup:id=>deleteTaskGroup(id),filterTaskGroup:id=>{taskGroupFilter=id;render()},editTask:id=>taskModal(id),deleteTask:id=>{if(confirm('このタスクを削除しますか？')){const t=state.tasks.find(x=>x.id===id);if(t)preserveTaskHistory(t);removeFrom(state.tasks,id);save();render()}},newFav:()=>favModal(),editFav:id=>favModal(id),deleteFav:id=>{if(confirm('このサイトを削除しますか？')){removeFrom(state.favorites,id);save();render()}},newCheck:checkModal,removeCheck:id=>{if(confirm('このチェック項目を削除しますか？')){removeFrom(state.checks,id);for(const done of Object.values(state.weekDone))delete done[id];save();render()}},newLog:logModal,deleteLog:id=>{if(confirm('この作業ログを削除しますか？')){removeFrom(state.logs,id);save();render()}},newIdea:ideaModal,deleteIdea:id=>{if(confirm('このメモを削除しますか？')){removeFrom(state.ideas,id);save();render()}},prevWeek:()=>{weeklyShift--;render()},nextWeek:()=>{weeklyShift++;render()},currentWeek:()=>{weeklyShift=0;render()},prevReport:()=>{reportShift--;render()},nextReport:()=>{reportShift++;render()},currentReport:()=>{reportShift=0;render()},resetWeek:()=>{if(confirm('表示中の週のチェックをすべて未完了に戻しますか？')){state.weekDone[weekId(weeklyShift)]={};save();render()}},copyReport:()=>copyWeeklyReport(),openTeams:()=>window.open('https://teams.microsoft.com/','_blank','noopener'),export:()=>{const a=document.createElement('a'),blob=new Blob([JSON.stringify({app:'MyDesk',version:1,exportedAt:new Date().toISOString(),data:state},null,2)],{type:'application/json'});a.href=URL.createObjectURL(blob);a.download=`mydesk-backup-${todayISO()}.json`;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),2000);toast('バックアップを書き出しました')},import:()=>document.getElementById('importFile').click()};
+const actions={
+prevTaskWeek:()=>{taskWeekShift--;taskSelectMode=false;selectedTaskIds.clear();render()},
+nextTaskWeek:()=>{taskWeekShift++;taskSelectMode=false;selectedTaskIds.clear();render()},
+currentTaskWeek:()=>{taskWeekShift=0;taskSelectMode=false;selectedTaskIds.clear();render()},
+toggleTaskAll:()=>{taskViewAll=!taskViewAll;taskSelectMode=false;selectedTaskIds.clear();render()},
+toggleTaskSelect:()=>toggleTaskSelection(),
+selectVisibleTasks:()=>selectVisibleTasks(),
+clearSelectedTasks:()=>clearSelectedTasks(),
+selectTaskGroup:id=>selectTaskGroup(id),
+deleteSelectedTasks:()=>deleteSelectedTasks(),
+importTaskBatch:()=>document.getElementById('taskBatchFile')?.click(),newTask:()=>taskModal(null,taskGroupFilter!=='all'&&taskGroupFilter!=='ungrouped'?taskGroupFilter:''),newTaskForGroup:id=>taskModal(null,id==='ungrouped'?'':id),newTaskGroup:()=>taskGroupModal(),editTaskGroup:id=>taskGroupModal(id),deleteTaskGroup:id=>deleteTaskGroup(id),filterTaskGroup:id=>{taskGroupFilter=id;selectedTaskIds.clear();render()},editTask:id=>taskModal(id),deleteTask:id=>{if(confirm('このタスクを完全に削除しますか？\n元に戻せません。')){removeFrom(state.tasks,id);if(Array.isArray(state.taskEvents))state.taskEvents=state.taskEvents.filter(e=>e.taskId!==id);save();render()}},newFav:()=>favModal(),editFav:id=>favModal(id),deleteFav:id=>{if(confirm('このサイトを削除しますか？')){removeFrom(state.favorites,id);save();render()}},newCheck:checkModal,removeCheck:id=>{if(confirm('このチェック項目を削除しますか？')){removeFrom(state.checks,id);for(const done of Object.values(state.weekDone))delete done[id];save();render()}},newLog:logModal,deleteLog:id=>{if(confirm('この作業ログを削除しますか？')){removeFrom(state.logs,id);save();render()}},newIdea:ideaModal,deleteIdea:id=>{if(confirm('このメモを削除しますか？')){removeFrom(state.ideas,id);save();render()}},prevWeek:()=>{weeklyShift--;render()},nextWeek:()=>{weeklyShift++;render()},currentWeek:()=>{weeklyShift=0;render()},prevReport:()=>{reportShift--;render()},nextReport:()=>{reportShift++;render()},currentReport:()=>{reportShift=0;render()},resetWeek:()=>{if(confirm('表示中の週のチェックをすべて未完了に戻しますか？')){state.weekDone[weekId(weeklyShift)]={};save();render()}},copyReport:()=>copyWeeklyReport(),openTeams:()=>window.open('https://teams.microsoft.com/','_blank','noopener'),export:()=>{const a=document.createElement('a'),blob=new Blob([JSON.stringify({app:'MyDesk',version:1,exportedAt:new Date().toISOString(),data:state},null,2)],{type:'application/json'});a.href=URL.createObjectURL(blob);a.download=`mydesk-backup-${todayISO()}.json`;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),2000);toast('バックアップを書き出しました')},import:()=>document.getElementById('importFile').click()};
 for(const [from,to] of Object.entries({gotoTasks:'tasks',gotoWeekly:'weekly',gotoFav:'favorites',gotoLogs:'logs',gotoIdeas:'ideas',gotoApps:'apps',gotoSettings:'settings',gotoNews:'news',gotoWriter:'writer',gotoGallery:'gallery',gotoPokemon:'pokemon',gotoDamage:'damage'})){actions[from]=()=>setPage(to)}
 document.addEventListener('click',e=>{const node=e.target.closest('[data-page],[data-act]');if(!node)return;const pg=node.dataset.page;if(pg){setPage(pg);return}const act=node.dataset.act;if(actions[act]){e.preventDefault();actions[act](node.dataset.id)}});
-document.addEventListener('change',async e=>{if(e.target.id==='taskBatchFile'){await importTaskBatch(e.target.files?.[0]);e.target.value='';return;}else if(e.target.matches('[data-checktask]')){const t=state.tasks.find(x=>x.id===e.target.dataset.checktask);if(t){setTaskStatus(t,e.target.checked?'完了':'未着手');save();render()}}else if(e.target.matches('[data-checkweek]')){const w=weekId(weeklyShift),id=e.target.dataset.checkweek;state.weekDone[w]??={};state.weekDone[w][id]=e.target.checked;save();render()}else if(e.target.id==='importFile'){const file=e.target.files[0];if(!file)return;try{if(file.size>5_000_000)throw Error('ファイルが大きすぎます');const obj=JSON.parse(await file.text());const data=obj.data;if(obj.app!=='MyDesk'||!data||!Array.isArray(data.tasks)||!Array.isArray(data.favorites)||!Array.isArray(data.checks)||!Array.isArray(data.logs)||!Array.isArray(data.ideas)||!data.weekDone||typeof data.weekDone!=='object')throw Error('MyDeskのバックアップファイルではありません');if(!confirm('現在のすべてのデータをバックアップの内容で置き換えますか？'))return;state=data;save();render();toast('読み込みが完了しました')}catch(err){toast('読み込み失敗：'+err.message)}e.target.value=''}});
+document.addEventListener('change',async e=>{if(e.target.matches('[data-selecttask]')){toggleSelectedTask(e.target.dataset.selecttask,e.target.checked);return;}else if(e.target.id==='taskBatchFile'){await importTaskBatch(e.target.files?.[0]);e.target.value='';return;}else if(e.target.matches('[data-checktask]')){const t=state.tasks.find(x=>x.id===e.target.dataset.checktask);if(t){setTaskStatus(t,e.target.checked?'完了':'未着手');save();render()}}else if(e.target.matches('[data-checkweek]')){const w=weekId(weeklyShift),id=e.target.dataset.checkweek;state.weekDone[w]??={};state.weekDone[w][id]=e.target.checked;save();render()}else if(e.target.id==='importFile'){const file=e.target.files[0];if(!file)return;try{if(file.size>5_000_000)throw Error('ファイルが大きすぎます');const obj=JSON.parse(await file.text());const data=obj.data;if(obj.app!=='MyDesk'||!data||!Array.isArray(data.tasks)||!Array.isArray(data.favorites)||!Array.isArray(data.checks)||!Array.isArray(data.logs)||!Array.isArray(data.ideas)||!data.weekDone||typeof data.weekDone!=='object')throw Error('MyDeskのバックアップファイルではありません');if(!confirm('現在のすべてのデータをバックアップの内容で置き換えますか？'))return;state=data;save();render();toast('読み込みが完了しました')}catch(err){toast('読み込み失敗：'+err.message)}e.target.value=''}});
 document.addEventListener('input',e=>{if(e.target.id==='searchTasks'||e.target.id==='searchFav'){filter=e.target.value.toLowerCase();const sel=e.target.selectionStart;render();const input=document.getElementById(e.target.id);input.focus();input.setSelectionRange(sel,sel)}});
 document.getElementById('quickAdd').onclick=()=>taskModal();
 document.getElementById('modalSave').onclick=()=>{const form=document.getElementById('modalForm');if(!form.reportValidity())return;const result=submitModal?.(values());if(result===true){save();document.getElementById('modal').close();render();toast('保存しました')}};
