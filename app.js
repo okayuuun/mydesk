@@ -137,7 +137,7 @@ function taskStatusAsOf(task,end){
 }
 function tasksForWeek(start){
   const end=offsetDay(start,6);
-  const current=start===weekId();
+  const current=start>=weekId(); // Future-week previews retain today's in-progress state.
   return state.tasks.filter(t=>!t.created||t.created<=end)
     .map(t=>current?{...t}:taskStatusAsOf(t,end))
     .filter(t=>!(t.status==='完了'&&t.finished&&t.finished<start));
