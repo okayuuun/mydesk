@@ -139,8 +139,7 @@ function tasksForWeek(start){
   const end=offsetDay(start,6);
   const current=start>=weekId(); // Future-week previews retain today's in-progress state.
   return state.tasks.filter(t=>!t.created||t.created<=end)
-    .map(t=>current?{...t}:taskStatusAsOf(t,end))
-    .filter(t=>!(t.status==='完了'&&t.finished&&t.finished<start));
+    .map(t=>current?{...t}:taskStatusAsOf(t,end));
 }
 function visibleTaskIds(){
   return [...document.querySelectorAll('[data-selecttask]')].map(el=>el.dataset.selecttask);
@@ -180,7 +179,7 @@ function deleteSelectedTasks(){
 function taskWeekNav(){
   return `<section class="panel task-week-nav">
     <div class="weeknav"><button data-act="prevTaskWeek" type="button">← 前週</button><strong>${weekLabel(weekId(taskWeekShift))}</strong><button data-act="nextTaskWeek" type="button">次週 →</button><button data-act="currentTaskWeek" type="button">今週</button></div>
-    <div class="task-week-controls"><span class="muted">${taskViewAll?'全件管理：完了履歴も含むすべてのタスク':taskWeekShift===0?'今週のタスク（完了は翌週の一覧から外れます）':'選択した週の履歴・予定（閲覧のみ）'}</span>
+    <div class="task-week-controls"><span class="muted">${taskViewAll?'全件管理：完了履歴も含むすべてのタスク':taskWeekShift===0?'完了タスクも一覧と累計進捗に残ります':'選択した週の履歴・予定（閲覧のみ）'}</span>
     <button class="btn ghost" data-act="toggleTaskAll" type="button">${taskViewAll?'週ごとの表示へ戻る':'全件表示・完了履歴'}</button></div>
   </section>`;
 }
@@ -231,7 +230,7 @@ function tasks(){
     ${taskWeekNav()}
     <div class="stats"><div class="stat"><span class="label">${taskViewAll?'全タスク':'対象週のタスク'}</span><strong>${available.length}</strong></div><div class="stat"><span class="label">完了</span><strong>${complete}</strong></div><div class="stat"><span class="label">進捗率</span><strong>${progress}%</strong></div></div>
     ${batchSelectToolbar()}`;
-  const guide=`<section class="task-group-toolbar"><p>まとまりごとにタスクを管理。完了したタスクは翌週に表示されず、未完了は持ち越されます。</p><div class="task-group-filters">${groupChips}</div></section>`;
+  const guide=`<section class="task-group-toolbar"><p>まとまりごとにタスクを管理。完了したタスクは翌週も一覧・進捗数に残り、Teams週報には完了した週だけ表示します。</p><div class="task-group-filters">${groupChips}</div></section>`;
   if(!groups.length){
     return header+`<section class="panel">${titlebar('タスク一覧')}<div class="progress"><div style="width:${progress}%"></div></div><div id="taskList">${matching.map(taskRow).join('')||'<p class="empty">この週に表示するタスクはありません。</p>'}</div></section>`;
   }
@@ -245,15 +244,22 @@ function favorites(){const fs=state.favorites.filter(f=>!filter||f.name.toLowerC
 // Older weeks are reconstructed from saved events where possible.
 function reportTaskGroups(w){
   const visible=tasksForWeek(w);
-  return {complete:visible.filter(t=>t.status==='完了'),incomplete:visible.filter(t=>t.status!=='完了')};
+  // The progress numerator includes all completed tasks as of this week.
+  // Only completions dated inside the selected week appear as "this week's work".
+  const end=offsetDay(w,6);
+  return {
+    all:visible,
+    complete:visible.filter(t=>t.status==='完了'&&t.finished>=w&&t.finished<=end),
+    incomplete:visible.filter(t=>t.status!=='完了')
+  };
 }
 function reportText(w){
   const end=offsetDay(w,6),logs=state.logs.filter(l=>l.date>=w&&l.date<=end);
-  const {complete,incomplete}=reportTaskGroups(w);
-  const done=complete.length;
-  const all=complete.length+incomplete.length;
+  const {all:allTasks,complete,incomplete}=reportTaskGroups(w);
+  const done=allTasks.filter(t=>t.status==='完了').length;
+  const all=allTasks.length;
   // A task's checkbox overrides conflicting old manual log categories.
-  const allTaskTitles=new Set([...complete,...incomplete].map(t=>t.title.trim()));
+  const allTaskTitles=new Set(allTasks.map(t=>t.title.trim()));
   const line=t=>'・'+t.title;
   const section=(tasks,kind)=>{
     const results=tasks.map(t=>{
@@ -269,7 +275,7 @@ function reportText(w){
   return [
     '進捗報告（'+w.replaceAll('-','/')+'〜'+end.replaceAll('-','/')+'）',
     '',
-    '■対象週の進捗',
+    '■全体進捗（選択した週の時点）',
     '・完了タスク：'+done+' / '+all,
     '・進捗率：'+(all?Math.round(done/all*100):0)+'%',
     '',
