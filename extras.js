@@ -56,23 +56,93 @@ let photoItems=[],photoViewURL=null,photoLoading=false,photoError='';
 let calcDraft={atk:'ガブリアス',def:'アシレーヌ',atkNatureUp:'attack',atkNatureDown:'special-attack',defNatureUp:'defense',defNatureDown:'attack',move:'じしん',power:100,type:'ground',category:'physical',spread:true,item:'',defItem:'',atkBoost:0,defBoost:0,weather:'',battleFormat:'Doubles',screen:false,burn:false,critical:false,atkAbility:'',defAbility:'',atkTypeOverride:'',defTypeOverride:'',atkPoints:[0,32,0,0,0,32],defPoints:[32,0,32,0,0,2],historyMode:'either'};
 let calcResult=null;
 function pokeSlug(v){let s=String(v||'').trim();return POKEMON_NAMES[s]||s.toLowerCase().replace(/[.\s_'’]/g,'-').replace(/-+/g,'-');}
-function pokemonLabel(s){return NAME_BY_SLUG[s]||s;}
+function pokemonLabel(s){return pokeCache.get(s)?.name||NAME_BY_SLUG[s]||s;}
+const pokemonRequests=new Map(),localizedResourceCache=new Map();
+function japaneseNameFromResource(data){
+  const names=Array.isArray(data?.names)?data.names:[];
+  for(const lang of ['ja-Hrkt','ja','ja-kanji']){
+    const found=names.find(x=>x.language?.name===lang&&x.name);
+    if(found)return found.name;
+  }
+  return '';
+}
+// Official Pokémon names are fetched and cached; failures fall back safely.
+async function localizedResourceName(kind,rawName){
+  const fallback=String(rawName||'').trim();
+  if(!fallback||/[ぁ-んァ-ヶ一-龠]/.test(fallback))return fallback;
+  const slug=fallback.toLowerCase().replace(/['’]/g,'').replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'');
+  if(!/^[a-z0-9-]{1,75}$/.test(slug)||!['pokemon-species','ability','move','item','nature'].includes(kind))return fallback;
+  const key=kind+':'+slug;
+  if(!localizedResourceCache.has(key)){
+    localizedResourceCache.set(key,(async()=>{
+      try{
+        const r=await fetch('https://pokeapi.co/api/v2/'+kind+'/'+encodeURIComponent(slug),{signal:AbortSignal.timeout(10000)});
+        return r.ok?japaneseNameFromResource(await r.json())||fallback:fallback;
+      }catch{return fallback;}
+    })());
+  }
+  return localizedResourceCache.get(key);
+}
+function pokemonAbilityOptions(p){
+  return (p.abilityOptions||[]).map(a=>({value:a.id,label:a.name+(a.hidden?'（隠れ特性）':'')}));
+}
 async function getPokemon(v){
-  const slug=pokeSlug(v);
-  if(!slug||!/^[a-z0-9-]{2,45}$/.test(slug))throw Error('ポケモン名は候補の日本語名、英語名、またはPokeAPIのIDで指定してください');
-  if(pokeCache.has(slug))return pokeCache.get(slug);
-  const r=await fetch(`https://pokeapi.co/api/v2/pokemon/${encodeURIComponent(slug)}`,{signal:AbortSignal.timeout(12000)});
-  if(!r.ok)throw Error(`図鑑データが見つかりません（${slug}）。新しいメガシンカなどPokeAPI未収録の姿もあります`);
-  const j=await r.json();
-  const pk={slug,name:pokemonLabel(slug),types:j.types.map(t=>t.type.name),stats:Object.fromEntries(j.stats.map(st=>[st.stat.name,st.base_stat])),sprite:j.sprites?.front_default||'',abilities:j.abilities.map(a=>a.ability.name),moves:j.moves?.map(x=>x.move.name)||[]};
-  pokeCache.set(slug,pk);return pk;
+  const requested=pokeSlug(v);
+  if(!requested||!/^[a-z0-9-]{1,50}$/.test(requested))throw Error('ポケモン名は候補の日本語名、英語名、またはPokeAPIのIDで指定してください');
+  if(pokeCache.has(requested))return pokeCache.get(requested);
+  if(pokemonRequests.has(requested))return pokemonRequests.get(requested);
+  const pending=(async()=>{
+    const response=await fetch('https://pokeapi.co/api/v2/pokemon/'+encodeURIComponent(requested),{signal:AbortSignal.timeout(12000)});
+    if(!response.ok)throw Error('図鑑データが見つかりません（'+requested+'）。PokeAPI未収録の姿もあります');
+    const j=await response.json(),slug=j.name||requested,speciesName=j.species?.name||slug;
+    const [speciesJa,abilityOptions]=await Promise.all([
+      localizedResourceName('pokemon-species',speciesName),
+      Promise.all((j.abilities||[]).map(async a=>({
+        id:a.ability.name,name:await localizedResourceName('ability',a.ability.name),hidden:Boolean(a.is_hidden)
+      })))
+    ]);
+    const name=NAME_BY_SLUG[slug]||(speciesJa!==speciesName?speciesJa:pokemonLabel(slug));
+    const pk={slug,name,types:j.types.map(t=>t.type.name),stats:Object.fromEntries(j.stats.map(st=>[st.stat.name,st.base_stat])),
+      sprite:j.sprites?.front_default||'',abilities:abilityOptions.map(a=>a.name+(a.hidden?'（隠れ特性）':'')),
+      abilityOptions,moves:j.moves?.map(x=>x.move.name)||[]};
+    pokeCache.set(requested,pk);pokeCache.set(slug,pk);return pk;
+  })();
+  pokemonRequests.set(requested,pending);
+  try{return await pending;}finally{pokemonRequests.delete(requested)}
+}
+function usageLocalizationKind(category){
+  const c=String(category||'').toLowerCase();
+  if(c.includes('move'))return 'move';
+  if(c.includes('item'))return 'item';
+  if(c.includes('abilit'))return 'ability';
+  if(c.includes('nature'))return 'nature';
+  return '';
+}
+async function localizeUsageRows(data){
+  const targets=[],counts={};
+  for(const row of data.rows||[]){
+    const kind=usageLocalizationKind(row.category);
+    if(!kind||(counts[kind]||0)>=8)continue;
+    counts[kind]=(counts[kind]||0)+1;targets.push({row,kind});
+  }
+  let index=0;
+  await Promise.all(Array.from({length:Math.min(4,targets.length)},async()=>{
+    while(index<targets.length){
+      const {row,kind}=targets[index++];
+      row.localizedName=await localizedResourceName(kind,row.name);
+      if(usageCurrent===data){
+        const el=document.getElementById('usageResult');
+        if(el)el.innerHTML=usageResultHtml(data);
+      }
+    }
+  }));
 }
 function pokemonView(){return `<section class="panel"><div class="panelhead"><h2>ポケモン図鑑・対戦データ</h2><span class="chip">Pokémon Champions</span></div><p class="muted">日本語の代表的な名前、英語名、PokeAPI IDで検索。種族値はPokeAPI、技・持ち物・能力Pの使用率はPokémon Champions Battle Dataを参照します。両者の収録範囲は異なります。</p><div class="section-tools"><input id="pokemonSearch" class="input grow" list="pokemonOptions" value="${esc(pokemonFind)}" placeholder="例：ガブリアス、リザードン"><datalist id="pokemonOptions">${PK_OPTS}</datalist><button class="btn primary" data-act="pokemonLookup">検索</button></div><div class="section-tools"><label>使用率の対戦形式</label><select class="input" id="pokemonFormat" style="max-width:190px"><option value="Doubles" ${usageFormat==='Doubles'?'selected':''}>ダブル</option><option value="Singles" ${usageFormat==='Singles'?'selected':''}>シングル</option></select><button class="btn ghost" data-act="pokemonUsage">わざ・もちもの・能力Pの使用率を取得</button></div><div id="pokemonResult">${dexCurrent?pokemonResultHtml(dexCurrent):'<div class="empty">ポケモンを検索してください。</div>'}</div><div id="usageResult">${usageCurrent?usageResultHtml(usageCurrent):'<p class="muted">使用率を見る場合はクラウドAPI（Render）の接続が必要です。取得データには対象シーズンを明示します。</p>'}</div></section><section class="panel"><h2>対戦データの出典</h2><p class="muted">種族値: <a href="https://pokeapi.co/" target="_blank" rel="noopener">PokeAPI</a> / 採用率: <a href="https://championsbattledata.com/" target="_blank" rel="noopener">Pokémon Champions Battle Data</a>（非公式）。入手できない場合は元サイトで確認できます。採用率は公式のポケモン順位と同じ意味ではありません。</p><button class="btn ghost" data-act="gotoDamage">このポケモンでダメージ計算 →</button></section>`;}
-function pokemonResultHtml(p){return `<div class="pokemon-card"><div class="pokemon-head">${p.sprite?`<img src="${esc(p.sprite)}" alt="${esc(p.name)}のゲーム内ドット絵" width="90" height="90" loading="lazy">`:''}<div><h3>${esc(p.name)} <small>${esc(p.slug)}</small></h3><p class="muted">${p.types.map(t=>esc(TYPE_JA[t]||t)).join(' / ')} · 特性候補: ${esc(p.abilities.join(', '))}</p></div></div><div class="stat-grid">${STAT_KEYS.map(k=>`<div class="stat-mini"><span>${STAT_JA[k]}</span><strong>${Number(p.stats[k]||0)}</strong></div>`).join('')}</div><p class="muted">種族値（形態・バージョンによる違いに注意）。<a href="https://pokeapi.co/api/v2/pokemon/${encodeURIComponent(p.slug)}" target="_blank" rel="noopener">参照元データ ↗</a></p></div>`;}
+function pokemonResultHtml(p){return `<div class="pokemon-card"><div class="pokemon-head">${p.sprite?`<img src="${esc(p.sprite)}" alt="${esc(p.name)}のゲーム内ドット絵" width="90" height="90" loading="lazy">`:''}<div><h3>${esc(p.name)}</h3><p class="muted">${p.types.map(t=>esc(TYPE_JA[t]||t)).join(' / ')} · 特性候補: ${esc(p.abilities.join('、'))}</p></div></div><div class="stat-grid">${STAT_KEYS.map(k=>`<div class="stat-mini"><span>${STAT_JA[k]}</span><strong>${Number(p.stats[k]||0)}</strong></div>`).join('')}</div><p class="muted">種族値（形態・バージョンによる違いに注意）。<a href="https://pokeapi.co/api/v2/pokemon/${encodeURIComponent(p.slug)}" target="_blank" rel="noopener">参照元データ ↗</a></p></div>`;}
 function usageResultHtml(u){
  const groups=[['move','わざ'],['item','もちもの'],['spread','能力ポイント配分'],['stat','能力配分'],['nature','せいかく'],['alignment','性格補正'],['ability','とくせい']];
  const rows=u.rows||[];
- return `<div class="usage-box"><div class="panelhead"><h2>採用傾向・使用率</h2><span class="chip">${esc(u.season||'時期不明')} / ${u.format==='Singles'?'シングル':'ダブル'}</span></div><p class="muted">出典：<a href="https://championsbattledata.com/" target="_blank" rel="noopener">Pokémon Champions Battle Data</a>。割合はそのポケモンの使用者の中での採用割合です。シーズンが『Current』の場合、必ずしも当日・当月のデータではありません。取得元の更新日時を確認してください。${u.fetchedAt?`API照会: ${esc(new Date(u.fetchedAt).toLocaleString('ja-JP'))}`:''} 項目がない場合は元データ未収録です。</p>${groups.map(([key,label])=>{const rr=rows.filter(r=>String(r.category).toLowerCase().includes(key));return rr.length?`<div class="usage-group"><b>${label}</b>${rr.slice(0,8).map(x=>`<div class="usage-line"><span>${esc(x.name)}</span><strong>${esc(x.percentage)}</strong></div>`).join('')}</div>`:''}).join('')||'<p class="muted">このポケモンの採用データは見つかりませんでした。</p>'}</div>`;
+ return `<div class="usage-box"><div class="panelhead"><h2>採用傾向・使用率</h2><span class="chip">${esc(u.season||'時期不明')} / ${u.format==='Singles'?'シングル':'ダブル'}</span></div><p class="muted">出典：<a href="https://championsbattledata.com/" target="_blank" rel="noopener">Pokémon Champions Battle Data</a>。割合はそのポケモンの使用者の中での採用割合です。シーズンが『Current』の場合、必ずしも当日・当月のデータではありません。取得元の更新日時を確認してください。${u.fetchedAt?`API照会: ${esc(new Date(u.fetchedAt).toLocaleString('ja-JP'))}`:''} 項目がない場合は元データ未収録です。</p>${groups.map(([key,label])=>{const rr=rows.filter(r=>String(r.category).toLowerCase().includes(key));return rr.length?`<div class="usage-group"><b>${label}</b>${rr.slice(0,8).map(x=>`<div class="usage-line"><span>${esc(x.localizedName||x.name)}</span><strong>${esc(x.percentage)}</strong></div>`).join('')}</div>`:''}).join('')||'<p class="muted">このポケモンの採用データは見つかりませんでした。</p>'}</div>`;
 }
 async function pokemonLookup(){pokemonFind=document.getElementById('pokemonSearch')?.value.trim()||pokemonFind;const dst=document.getElementById('pokemonResult');if(dst)dst.textContent='図鑑データを読み込み中…';try{dexCurrent=await getPokemon(pokemonFind);usageCurrent=null;render();}catch(e){if(dst)dst.textContent='取得失敗：'+e.message}}
 async function pokemonUsage(){
@@ -83,7 +153,7 @@ async function pokemonUsage(){
     if(!syncConfig?.token)throw Error('採用率を取得するには「設定」でRenderのクラウドAPIにログインしてください。');
     const slug=pokeSlug(pokemonFind).replaceAll('-','');
     const u=await cloudRequest(`/api/pokemon-usage?format=${usageFormat}&pokemon=${encodeURIComponent(slug)}`);
-    usageCurrent=u;if(dst)dst.innerHTML=usageResultHtml(u);
+    usageCurrent=u;if(dst)dst.innerHTML=usageResultHtml(u);await localizeUsageRows(u);
   }catch(e){if(dst)dst.innerHTML=`<p class="note">${esc(e.message)} <a href="https://championsbattledata.com/" target="_blank" rel="noopener">元サイトで検索する ↗</a></p>`}
 }
 // Private cloud image storage (no images in the task JSON or public GitHub Pages).
