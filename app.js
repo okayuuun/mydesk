@@ -273,9 +273,7 @@ function reportText(w){
   };
   const other=logs.filter(l=>l.type==='その他').map(l=>'・'+l.title+(l.detail?'：'+l.detail:'')).join('\n')||'・特になし';
   return [
-    '進捗報告（'+w.replaceAll('-','/')+'〜'+end.replaceAll('-','/')+'）',
-    '',
-    '■全体進捗（選択した週の時点）',
+    '■全体進捗',
     '・完了タスク：'+done+' / '+all,
     '・進捗率：'+(all?Math.round(done/all*100):0)+'%',
     '',
