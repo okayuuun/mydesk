@@ -214,10 +214,76 @@ function getCalcValues(){const v={...calcDraft};for(const key of ['atk','def','m
 function applyMovePreset(){const n=document.getElementById('c_move')?.value;const spec=MOVE_SAMPLES[n];if(!spec)return;const vals=['power','type','category','spread'];const [slug,power,type,cat,spread]=spec;document.getElementById('c_power').value=power||'';document.getElementById('c_type').value=type;document.getElementById('c_category').value=cat;document.getElementById('c_spread').checked=spread==='範囲';}
 function optStage(n){return Array.from({length:13},(_,i)=>i-6).map(i=>`<option value="${i}" ${Number(n)===i?'selected':''}>${i>0?'+':''}${i}</option>`).join('')}
 function optNatures(value){return ['-'].concat(STAT_KEYS.slice(1)).map(v=>`<option value="${v==='-'?'':v}" ${v===value||v==='-'&&!value?'selected':''}>${v==='-'?'補正なし':STAT_JA[v]}</option>`).join('')}
-function calcPokemonForm(side,name){const p=calcDraft,prefix=side==='atk'?'攻撃側':'防御側';return `<div class="calc-person"><h3>${prefix}</h3><div class="field"><label>${prefix}ポケモン</label><input class="input" id="c_${side}" list="calcSpecies" value="${esc(p[side])}" placeholder="名前を入力"></div><div class="fieldrow"><div class="field"><label>性格で上昇</label><select id="c_${side}NatureUp">${optNatures(p[side+'NatureUp'])}</select></div><div class="field"><label>性格で下降</label><select id="c_${side}NatureDown">${optNatures(p[side+'NatureDown'])}</select></div></div><div class="field"><label>能力ポイント（各0〜32、合計66以下）</label><div class="points-grid">${STAT_KEYS.map((k,i)=>`<label>${STAT_JA[k]}<input id="c_${side}P${i}" class="input" type="number" min="0" max="32" value="${p[side+'Points'][i]||0}"></label>`).join('')}</div><p class="muted">現在 ${p[side+'Points'].reduce((a,b)=>a+b,0)}/66 ポイント</p></div><div class="field"><label>特性（メモのみ・計算には未反映）</label><input class="input" id="c_${side}Ability" value="${esc(p[side+'Ability'])}" placeholder="例：いかく"></div><div class="field"><label>持ち物</label><select id="c_${side==='atk'?'item':'defItem'}">${(side==='atk'?['','いのちのたま','こだわりハチマキ','こだわりメガネ','たつじんのおび']:['','オボンのみ','たべのこし','しんかのきせき']).map(x=>`<option ${p[side==='atk'?'item':'defItem']===x?'selected':''}>${x||'なし'}</option>`).join('').replace('<option >なし</option>','<option value="">なし</option>')}</select></div></div>`;}
+// Read-only ability selector: ability choice is stored with the calculation but
+// damage modifiers are not applied until the engine supports a given ability.
+function abilitySelectOptions(pk,selected){
+  const abilities=pokemonAbilityOptions(pk);
+  const current=String(selected||'');
+  let found=false;
+  const options=abilities.map(a=>{
+    const match=current===a.value||current===a.label||current===pk.abilityOptions.find(x=>x.id===a.value)?.name;
+    if(match)found=true;
+    return `<option value="${esc(a.value)}" ${match?'selected':''}>${esc(a.label)}</option>`;
+  });
+  const placeholder=`<option value="" ${!found?'selected':''}>特性を選択（計算には未反映）</option>`;
+  return placeholder+options.join('');
+}
+function calcAbilitySelect(side){
+  const cached=pokeCache.get(pokeSlug(calcDraft[side]));
+  return `<select id="c_${side}Ability" class="input">${cached?abilitySelectOptions(cached,calcDraft[side+'Ability']):'<option value="">特性を取得中…</option>'}</select>`;
+}
+async function refreshCalcAbilityOptions(){
+  if(page!=='damage')return;
+  await Promise.all(['atk','def'].map(async side=>{
+    const speciesInput=document.getElementById('c_'+side);
+    const select=document.getElementById('c_'+side+'Ability');
+    if(!speciesInput||!select)return;
+    const name=speciesInput.value.trim();
+    if(!name)return;
+    const previous=select.value||calcDraft[side+'Ability']||'';
+    if(!pokeCache.has(pokeSlug(name)))select.innerHTML='<option value="">特性を読み込み中…</option>';
+    try{
+      const pk=await getPokemon(name);
+      // Ignore the response if the user entered a different Pokémon in the meantime.
+      if(!document.getElementById('c_'+side+'Ability')||document.getElementById('c_'+side).value.trim()!==name)return;
+      const target=document.getElementById('c_'+side+'Ability');
+      target.innerHTML=abilitySelectOptions(pk,previous);
+      calcDraft[side+'Ability']=target.value;
+    }catch{
+      const target=document.getElementById('c_'+side+'Ability');
+      if(target&&document.getElementById('c_'+side)?.value.trim()===name){
+        target.innerHTML='<option value="">特性を取得できませんでした</option>';
+      }
+    }
+  }));
+}
+function calcPokemonForm(side,name){const p=calcDraft,prefix=side==='atk'?'攻撃側':'防御側';return `<div class="calc-person"><h3>${prefix}</h3><div class="field"><label>${prefix}ポケモン</label><input class="input" id="c_${side}" list="calcSpecies" value="${esc(p[side])}" placeholder="名前を入力"></div><div class="fieldrow"><div class="field"><label>性格で上昇</label><select id="c_${side}NatureUp">${optNatures(p[side+'NatureUp'])}</select></div><div class="field"><label>性格で下降</label><select id="c_${side}NatureDown">${optNatures(p[side+'NatureDown'])}</select></div></div><div class="field"><label>能力ポイント（各0〜32、合計66以下）</label><div class="points-grid">${STAT_KEYS.map((k,i)=>`<label>${STAT_JA[k]}<input id="c_${side}P${i}" class="input" type="number" min="0" max="32" value="${p[side+'Points'][i]||0}"></label>`).join('')}</div><p class="muted">現在 ${p[side+'Points'].reduce((a,b)=>a+b,0)}/66 ポイント</p></div><div class="field"><label>特性（選択内容は保存・計算には未反映）</label>${calcAbilitySelect(side)}</div><div class="field"><label>持ち物</label><select id="c_${side==='atk'?'item':'defItem'}">${(side==='atk'?['','いのちのたま','こだわりハチマキ','こだわりメガネ','たつじんのおび']:['','オボンのみ','たべのこし','しんかのきせき']).map(x=>`<option ${p[side==='atk'?'item':'defItem']===x?'selected':''}>${x||'なし'}</option>`).join('').replace('<option >なし</option>','<option value="">なし</option>')}</select></div></div>`;}
 function damageView(){const p=calcDraft;return `<p class="note"><strong>Pokémon Champions向け簡易ダメージ計算</strong>。レベル50・能力ポイント制・タイプ相性・16段階乱数・ランク補正などを扱います。<b>特性・一部の道具・特殊な技の効果・端数処理の完全再現は未対応</b>のため、厳密な確定数の判定には使用しないでください。</p><section class="panel"><datalist id="calcSpecies">${PK_OPTS}</datalist><datalist id="calcMoves">${MOVE_OPTS}</datalist><div class="calc-people">${calcPokemonForm('atk',p.atk)}${calcPokemonForm('def',p.def)}</div><div class="fieldrow"><div class="field"><label>わざ名（候補を選ぶと値を入力）</label><input class="input" id="c_move" list="calcMoves" value="${esc(p.move)}"></div><div class="field"><label>わざの威力</label><input id="c_power" class="input" type="number" min="1" max="500" value="${p.power}"></div></div><div class="fieldrow"><div class="field"><label>わざタイプ</label><select id="c_type">${Object.keys(TYPE_JA).map(t=>`<option value="${t}" ${t===p.type?'selected':''}>${TYPE_JA[t]}</option>`).join('')}</select></div><div class="field"><label>分類</label><select id="c_category"><option value="physical" ${p.category==='physical'?'selected':''}>物理</option><option value="special" ${p.category==='special'?'selected':''}>特殊</option></select></div></div><div class="calc-settings"><label><input id="c_spread" type="checkbox" ${p.spread?'checked':''}> ダブルの範囲補正</label><label><input id="c_burn" type="checkbox" ${p.burn?'checked':''}> 攻撃側がやけど</label><label><input id="c_critical" type="checkbox" ${p.critical?'checked':''}> 急所</label><label><input id="c_screen" type="checkbox" ${p.screen?'checked':''}> 相手に壁（リフレクター/光の壁）</label></div><div class="fieldrow"><div class="field"><label>攻撃側ランク</label><select id="c_atkBoost">${optStage(p.atkBoost)}</select></div><div class="field"><label>防御側ランク</label><select id="c_defBoost">${optStage(p.defBoost)}</select></div></div><div class="fieldrow"><div class="field"><label>対戦形式</label><select id="c_battleFormat"><option value="Doubles" ${p.battleFormat==='Doubles'?'selected':''}>ダブル</option><option value="Singles" ${p.battleFormat==='Singles'?'selected':''}>シングル</option></select></div><div class="field"><label>天候</label><select id="c_weather"><option value="" ${!p.weather?'selected':''}>なし</option><option value="sun" ${p.weather==='sun'?'selected':''}>晴れ</option><option value="rain" ${p.weather==='rain'?'selected':''}>雨</option></select></div></div><div class="tools"><button class="btn primary" data-act="damageCalc">計算して履歴に保存</button><button class="btn ghost" data-act="damageSwap">攻撃側と防御側を入れ替える</button></div><div id="damageResult">${calcResult?calcResultHtml(calcResult):'<p class="empty">上の条件で計算してください。</p>'}</div></section><section class="panel"><div class="panelhead"><h2>過去の計算履歴</h2><span class="chip">${(state.pokeHistory||[]).length} 件保存</span></div><p class="muted">今選んでいる攻撃側または防御側のポケモンに関連する過去の計算を検索できます。履歴はタスクと一緒にクラウド同期・JSONバックアップの対象になります。</p><div class="field"><label>履歴の絞り込み</label><select id="c_historyMode"><option value="either" ${p.historyMode==='either'?'selected':''}>いずれかのポケモンを含む</option><option value="attacker" ${p.historyMode==='attacker'?'selected':''}>攻撃側が一致</option><option value="defender" ${p.historyMode==='defender'?'selected':''}>防御側が一致</option><option value="both" ${p.historyMode==='both'?'selected':''}>両方が一致</option><option value="all" ${p.historyMode==='all'?'selected':''}>すべて表示</option></select></div><div id="calcHistory">${historyHtml()}</div></section>`;}
 function historyHtml(){let p=calcDraft,items=(state.pokeHistory||[]).filter(h=>{const a=pokeSlug(p.atk),d=pokeSlug(p.def);switch(p.historyMode){case'attacker':return h.atk===a;case'defender':return h.def===d;case'both':return h.atk===a&&h.def===d;case'all':return true;default:return h.atk===a||h.def===d}});return items.length?items.slice(0,70).map(h=>`<div class="history-row"><div><b>${esc(h.atkName||pokemonLabel(h.atk))} → ${esc(h.defName||pokemonLabel(h.def))}</b><p>${esc(h.move)}：<strong>${esc(h.summary)}</strong></p><small>${esc(h.time)} · ${esc(h.kind||'概算')}</small></div><div class="actions"><button class="tiny" data-act="historyLoad" data-id="${esc(h.id)}">条件を再表示</button><button class="tiny danger" data-act="historyDelete" data-id="${esc(h.id)}">削除</button></div></div>`).join(''):'<p class="empty">選択中のポケモンに一致する履歴はありません。</p>'}
-function calcResultHtml(r){return `<div class="calc-result"><span class="chip">推定・未対応効果あり</span><h3>${esc(r.atkName)} → ${esc(r.defName)}</h3><strong class="calc-main">${r.min}〜${r.max} ダメージ</strong><p><b>${r.minPct}〜${r.maxPct}%</b> / 最大HP ${r.hp} · ${esc(r.move)}（タイプ相性 ×${r.effect}）</p><p>${esc(r.ko)}</p><small>能力値：攻撃側 ${r.atkStat}、防御側 ${r.defStat} / Lv.50 / ${r.bonusNote}</small><p class="muted">概算です。特性・特殊効果・複雑な持ち物補正などは完全再現できません。実戦の確定数・乱数割合として保証しません。</p></div>`}
+function calcResultHtml(r){
+  const hp=Number(r.hp)||0,min=Math.max(0,Number(r.min)||0),max=Math.max(min,Number(r.max)||0);
+  const worst=hp?Math.max(0,hp-max):0,best=hp?Math.max(0,hp-min):0;
+  const low=hp?Math.min(100,100*worst/hp):0,high=hp?Math.min(100,100*best/hp):0;
+  const hpClass=low<=20?'low':low<=50?'medium':'high';
+  const bar=hp?`<div class="damage-hp-wrap">
+    <div class="damage-hp-heading"><strong>攻撃後の残りHP（推定）</strong><span>${worst}〜${best} / ${hp}</span></div>
+    <div class="damage-hp-track" role="img" aria-label="残りHPの予測範囲：${worst}から${best}、最大${hp}">
+      <div class="damage-hp-certain ${hpClass}" style="width:${low.toFixed(2)}%"></div>
+      <div class="damage-hp-range ${hpClass}" style="left:${low.toFixed(2)}%;width:${Math.max(0,high-low).toFixed(2)}%"></div>
+    </div>
+    <div class="damage-hp-guide"><span>濃い部分：必ず残るHP</span><span>斜線部分：乱数による差</span></div>
+    <p class="muted damage-hp-caption">ダメージが大きいほどゲージが短くなります。HPが0になる場合はひんしの可能性があります。</p>
+  </div>`:'';
+  return `<div class="calc-result"><span class="chip">推定・未対応効果あり</span>
+    <h3>${esc(r.atkName)} → ${esc(r.defName)}</h3>
+    <strong class="calc-main">${r.min}〜${r.max} ダメージ</strong>
+    <p><b>${r.minPct}〜${r.maxPct}%</b> / 最大HP ${r.hp} · ${esc(r.move)}（タイプ相性 ×${r.effect}）</p>
+    ${bar}
+    <p>${esc(r.ko)}</p>
+    <small>能力値：攻撃側 ${r.atkStat}、防御側 ${r.defStat} / Lv.50 / ${esc(r.bonusNote||'')}</small>
+    <p class="muted">概算です。選択した特性を含め、特殊効果・複雑な持ち物補正などは完全再現できません。実戦の確定数・乱数割合として保証しません。</p>
+  </div>`;
+}
 function validateDraft(v){
   for(const side of ['atk','def']){if(v[side+'Points'].some(n=>n<0||n>32)||v[side+'Points'].reduce((a,b)=>a+b,0)>66)throw Error(`${side==='atk'?'攻撃側':'防御側'}の能力ポイントは1か所32、合計66以下にしてください`)}
   if(!Number.isFinite(v.power)||v.power<1||v.power>500)throw Error('技の威力を1〜500で入力してください。威力が状況で変わる技は正しい値を手入力してください');
@@ -257,8 +323,8 @@ function historyDelete(id){if(!confirm('この計算履歴を削除しますか�
 function wireExtraActions(){
   state.pokeHistory??=[];
   Object.assign(actions,{gotoGallery:()=>setPage('gallery'),gotoPokemon:()=>setPage('pokemon'),gotoDamage:()=>{if(dexCurrent)calcDraft.atk=dexCurrent.name;setPage('damage')},galleryLoad,choosePhoto,photoOpen,photoDelete,pokemonLookup,pokemonUsage,damageCalc,damageSwap,historyLoad,historyDelete});
-  document.addEventListener('change',e=>{if(e.target.id==='photoSelect'){galleryUpload(e.target.files);e.target.value=''}if(e.target.id==='c_move')applyMovePreset();if(e.target.id==='c_historyMode'){calcDraft=getCalcValues();const list=document.getElementById('calcHistory');if(list)list.innerHTML=historyHtml()} });
-  document.addEventListener('focusout',e=>{if(e.target.id==='c_atk'||e.target.id==='c_def'){calcDraft=getCalcValues();const list=document.getElementById('calcHistory');if(list)list.innerHTML=historyHtml()}});
+  document.addEventListener('change',e=>{if(e.target.id==='photoSelect'){galleryUpload(e.target.files);e.target.value=''}if(e.target.id==='c_move')applyMovePreset();if(e.target.id==='c_atk'||e.target.id==='c_def'){calcDraft=getCalcValues();refreshCalcAbilityOptions();}if(e.target.id==='c_historyMode'){calcDraft=getCalcValues();const list=document.getElementById('calcHistory');if(list)list.innerHTML=historyHtml()} });
+  document.addEventListener('focusout',e=>{if(e.target.id==='c_atk'||e.target.id==='c_def'){calcDraft=getCalcValues();const list=document.getElementById('calcHistory');if(list)list.innerHTML=historyHtml();refreshCalcAbilityOptions()}});
   document.getElementById('photoClose').addEventListener('click',()=>{document.getElementById('photoViewer').close()});
   document.getElementById('photoViewer').addEventListener('close',()=>{if(photoViewURL)URL.revokeObjectURL(photoViewURL);photoViewURL=null;document.querySelector('#photoViewer img').removeAttribute('src')});
 }
