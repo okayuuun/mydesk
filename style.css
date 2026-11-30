@@ -98,3 +98,20 @@
 .task-select-option{min-width:48px;padding:5px}
 .task-row-selectable{gap:7px}
 }
+
+/* Pokémon damage result: remaining HP range after a single hit. */
+.damage-hp-wrap{padding:15px 16px;background:#fff;border:1px solid #d9e7d3;border-radius:13px;margin:17px 0 12px}
+.damage-hp-heading{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:10px;font-size:13px;color:#365641}
+.damage-hp-heading span{font-weight:800;font-size:16px;font-variant-numeric:tabular-nums}
+.damage-hp-track{position:relative;width:100%;height:21px;background:#e7e8e1;border-radius:40px;border:1px solid #d8dfd3;overflow:hidden;box-shadow:inset 0 2px 3px #18291818}
+.damage-hp-certain,.damage-hp-range{position:absolute;top:0;height:100%;transition:width .25s ease,left .25s ease}
+.damage-hp-certain.high{background:linear-gradient(180deg,#70c879,#2e9a52)}
+.damage-hp-certain.medium{background:linear-gradient(180deg,#f2dc6a,#d4af36)}
+.damage-hp-certain.low{background:linear-gradient(180deg,#ef887f,#ce4943)}
+.damage-hp-range.high{background:repeating-linear-gradient(135deg,#98dca5,#98dca5 5px,#c4eace 5px,#c4eace 10px)}
+.damage-hp-range.medium{background:repeating-linear-gradient(135deg,#f8e58d,#f8e58d 5px,#fcf0bd 5px,#fcf0bd 10px)}
+.damage-hp-range.low{background:repeating-linear-gradient(135deg,#f4aaa2,#f4aaa2 5px,#ffd4ce 5px,#ffd4ce 10px)}
+.damage-hp-guide{display:flex;gap:8px 20px;flex-wrap:wrap;justify-content:space-between;margin-top:9px;font-size:10px;color:#6d7f6b}
+.damage-hp-caption{line-height:1.5;margin:7px 0 0}
+@media(max-width:720px){.damage-hp-wrap{padding:12px}.damage-hp-heading{font-size:12px}.damage-hp-heading span{font-size:14px}.damage-hp-guide{font-size:10px;gap:5px}}
+@media(prefers-reduced-motion:reduce){.damage-hp-certain,.damage-hp-range{transition:none}}
