@@ -1,13 +1,13 @@
 {
-  "name": "MyDesk - 制作と暮らしのホーム",
+  "name": "MyDesk - ちいさな冒険ノート",
   "short_name": "MyDesk",
   "description": "タスク・週間チェック・ゲームニュース・敬語変換・お気に入り・Teams週報をまとめる個人用Webアプリ",
   "lang": "ja",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
-  "background_color": "#f7f5ef",
-  "theme_color": "#f7f5ef",
+  "background_color": "#fffaf2",
+  "theme_color": "#fff4e3",
   "icons": [
     {
       "src": "./icons/icon-192.png",
